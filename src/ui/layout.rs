@@ -537,7 +537,12 @@ fn render_modal(frame: &mut Frame, state: &mut AppState, tasks: &[ManagedTask]) 
             ]),
             Line::default(),
         ];
-        for (index, target) in targets.iter().enumerate() {
+        let body_rows = usize::from(block.inner(popup).height);
+        // Keep room for a target even when the heading does not fit.
+        lines.truncate(body_rows.saturating_sub(1));
+        let visible_targets = body_rows - lines.len();
+        let first = selected.saturating_sub(visible_targets.saturating_sub(1));
+        for (index, target) in targets.iter().enumerate().skip(first).take(visible_targets) {
             let marker = if index == *selected { "› " } else { "  " };
             let text = format!("{marker}{target}");
             if index == *selected {

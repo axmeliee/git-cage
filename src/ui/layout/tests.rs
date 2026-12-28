@@ -483,6 +483,116 @@ fn select_compare_target_modal_renders_targets_and_hint() -> Result<()> {
     Ok(())
 }
 
+fn compare_target_picker(selected: usize) -> AppState {
+    let mut state = AppState::new(SandboxTier::Disabled);
+    state.modal = ModalState::SelectCompareTarget {
+        task_a: "task00".into(),
+        targets: (1..=12).map(|id| format!("task{id:02}")).collect(),
+        selected,
+    };
+    state
+}
+
+fn assert_compare_target_visible(
+    terminal: &mut Terminal<TestBackend>,
+    state: &mut AppState,
+    tasks: &[ManagedTask],
+    target: &str,
+) -> Result<()> {
+    terminal.draw(|frame| render_modal(frame, state, tasks))?;
+    let buffer = terminal.backend().buffer();
+    let screen = buffer
+        .content()
+        .chunks(usize::from(buffer.area().width))
+        .map(|row| row.iter().map(|cell| cell.symbol()).collect::<String>())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let marked_rows = screen
+        .lines()
+        .filter(|row| row.contains("› "))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        marked_rows.len(),
+        1,
+        "expected one marked target ({target}) in:\n{screen}"
+    );
+    assert!(
+        marked_rows[0].contains(&format!("› {target}")),
+        "expected selected target {target} in:\n{screen}"
+    );
+    Ok(())
+}
+
+#[test]
+fn select_compare_target_modal_scrolls_with_keyboard_navigation() -> Result<()> {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    let repo = TempRepo::new()?;
+    let manager = dashboard_tasks(&repo)?;
+    let tasks = manager.tasks();
+    let mut state = compare_target_picker(0);
+    let mut terminal = Terminal::new(TestBackend::new(80, 10))?;
+    let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+
+    assert_compare_target_visible(&mut terminal, &mut state, tasks, "task01")?;
+    for id in 2..=12 {
+        state.handle_key(key(KeyCode::Char('j')), tasks);
+        assert_compare_target_visible(&mut terminal, &mut state, tasks, &format!("task{id:02}"))?;
+    }
+    for id in (1..=11).rev() {
+        state.handle_key(key(KeyCode::Char('k')), tasks);
+        assert_compare_target_visible(&mut terminal, &mut state, tasks, &format!("task{id:02}"))?;
+    }
+    state.handle_key(key(KeyCode::Esc), tasks);
+    assert_eq!(state.modal, ModalState::None);
+    Ok(())
+}
+
+#[test]
+fn select_compare_target_modal_preserves_selection_across_resizes() -> Result<()> {
+    use crate::ui::app::UiEffect;
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    let repo = TempRepo::new()?;
+    let manager = dashboard_tasks(&repo)?;
+    let tasks = manager.tasks();
+    let mut state = compare_target_picker(11);
+    let mut terminal = Terminal::new(TestBackend::new(80, 25))?;
+
+    assert_compare_target_visible(&mut terminal, &mut state, tasks, "task12")?;
+    terminal.backend_mut().resize(80, 10);
+    assert_compare_target_visible(&mut terminal, &mut state, tasks, "task12")?;
+    terminal.backend_mut().resize(80, 25);
+    assert_compare_target_visible(&mut terminal, &mut state, tasks, "task12")?;
+    terminal.backend_mut().resize(80, 10);
+    assert_compare_target_visible(&mut terminal, &mut state, tasks, "task12")?;
+    assert_eq!(
+        state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), tasks),
+        UiEffect::LoadCompare {
+            task_a: "task00".into(),
+            task_b: "task12".into(),
+        }
+    );
+    assert_eq!(state.modal, ModalState::None);
+    Ok(())
+}
+
+#[test]
+fn select_compare_target_modal_prioritizes_target_in_tiny_popup() -> Result<()> {
+    let repo = TempRepo::new()?;
+    let manager = dashboard_tasks(&repo)?;
+    let tasks = manager.tasks();
+    let mut state = compare_target_picker(11);
+    let mut terminal = Terminal::new(TestBackend::new(80, 3))?;
+
+    assert_compare_target_visible(&mut terminal, &mut state, tasks, "task12")?;
+    terminal.backend_mut().resize(80, 4);
+    assert_compare_target_visible(&mut terminal, &mut state, tasks, "task12")?;
+    terminal.backend_mut().resize(80, 2);
+    terminal.draw(|frame| render_modal(frame, &mut state, tasks))?;
+    terminal.backend_mut().resize(80, 3);
+    assert_compare_target_visible(&mut terminal, &mut state, tasks, "task12")?;
+    Ok(())
+}
+
 #[test]
 fn render_limits_patch_and_wrapped_log_scroll() -> Result<()> {
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
